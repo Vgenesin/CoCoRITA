@@ -29,6 +29,15 @@ except ImportError:
 _shared_reio_history = {'z': None, 'xe': None, 'xe_HeII': None, 'f_He': None}
 
 
+class _PuntoScartato(Exception):
+    """
+    Il punto va scartato (likelihood zero) SENZA fermare la catena: CLASS non
+    sa calcolarlo in modo affidabile.  Lo solleva il codice interno di
+    ReioTheory; ReioTheory.calculate() lo intercetta, lo scrive nel log e
+    restituisce False, che per cobaya vuol dire logp = -inf.
+    """
+
+
 def set_reio_history(z, xe, includes_HeII, f_He=None,
                      z_reHeII=3.5, delta_z_HeII=0.5):
     """
@@ -2063,6 +2072,16 @@ class ReioTheory(classy):
         return xe
 
     def calculate(self, state, want_derived=True, **params_values_dict):
+        # Un punto che CLASS non sa calcolare in modo affidabile (termodinamica
+        # con NaN, fondo di ricombinazione assurdo) si scarta: likelihood zero
+        # e la catena prosegue, come fa cobaya con i CosmoComputationError.
+        try:
+            return self._calcola_punto(state, want_derived, **params_values_dict)
+        except _PuntoScartato as e:
+            self._scarta_punto(str(e))
+            return False
+
+    def _calcola_punto(self, state, want_derived=True, **params_values_dict):
         native_params = self._to_native(params_values_dict)
 
         # Elio del punto, PRIMA di costruire la storia: il plateau di tutti i
@@ -2558,10 +2577,78 @@ class ReioTheory(classy):
         native_params['reio_inter_xe']         = str_xe
 
         self._registra_punto_class(native_params)
+        self._controlla_termodinamica(native_params)
         esito = super().calculate(state, want_derived, **native_params)
         if esito is not False and getattr(self, "_fondo_da_verificare", False):
             self._verifica_fondo_di_class()
         return esito
+
+    def _controlla_termodinamica(self, native_params):
+        """
+        Con HyRec (il default di CLASS, e quello che usa ACT DR6) alcune storie
+        danno una termodinamica con NaN: visto il 28 nov 2026 su un punto del
+        flexknot alla Ilic, dove la temperatura dei barioni diventa NaN per
+        z < 9.9, subito dopo l'inizio della reionizzazione della tabella.  CLASS
+        non se ne accorge, passa i NaN alle perturbazioni e l'integratore
+        (numjac in evolver_ndf15) va in SEGFAULT: il processo muore, MPI si
+        porta dietro tutta la run e cobaya non puo' intercettarlo.
+
+        Qui si calcola prima solo fino alla termodinamica, con gli stessi
+        argomenti della run vera, e se c'e' un valore non finito il punto si
+        scarta (_PuntoScartato).  Costo: background e termodinamica una volta
+        in piu' per punto (compute() di classy riparte da capo).  Con recfast
+        il problema non si e' mai visto e il controllo non si fa.
+        """
+        ricomb = str((self.extra_args or {}).get("recombination", "hyrec")).lower()
+        if ricomb == "recfast":
+            return
+        self.set(native_params)          # gli argomenti che usera' super().calculate
+        try:
+            self.classy.compute(level=["thermodynamics"])
+        except self.classy_module.CosmoComputationError:
+            # Errore "regolare" di CLASS: lo riproduce super().calculate, che
+            # lo tratta come sempre (stop_at_error).
+            return
+        termo = self.classy.get_thermodynamics()
+        finiti = {k: np.isfinite(np.asarray(v, dtype=float)) for k, v in termo.items()}
+        cattive = [k for k, f in finiti.items() if not f.all()]
+        if not cattive:
+            return
+        z = np.asarray(termo["z"], dtype=float)
+        dove = ~np.logical_and.reduce([finiti[k] for k in cattive])
+        file_punto = self._copia_punto_class()
+        raise _PuntoScartato(
+            "termodinamica di CLASS (recombination %s) con valori non finiti in "
+            "%s, per z fra %.4g e %.4g: con questi NaN CLASS andrebbe in "
+            "segfault nelle perturbazioni%s"
+            % (ricomb, ", ".join(cattive), z[dove].min(), z[dove].max(),
+               (".  Argomenti di CLASS in %s" % file_punto) if file_punto else ""))
+
+    def _copia_punto_class(self):
+        """
+        Con REIO_DUMP_POINT: copia il file che _registra_punto_class ha appena
+        scritto per questo punto (verra' sovrascritto al punto dopo) e
+        restituisce il percorso della copia; senza la variabile, "".
+        """
+        cartella = os.environ.get("REIO_DUMP_POINT")
+        if not cartella:
+            return ""
+        import shutil
+        rank = os.environ.get("SLURM_PROCID") or os.environ.get("PMI_RANK") or "0"
+        sorgente = os.path.join(cartella, f"punto_class_rank{rank}.json")
+        if not os.path.exists(sorgente):
+            return ""
+        copia = os.path.join(cartella, "punto_scartato_rank%s_%d.json"
+                             % (rank, int(time.time() * 1000)))
+        shutil.copyfile(sorgente, copia)
+        return copia
+
+    def _scarta_punto(self, motivo):
+        """Conta il punto scartato e lo scrive nel log."""
+        self._n_punti_scartati = getattr(self, "_n_punti_scartati", 0) + 1
+        self.log.warning(
+            "punto scartato (likelihood zero, la catena prosegue; %d in questo "
+            "processo finora): %s", self._n_punti_scartati, motivo)
 
     def _registra_punto_class(self, native_params):
         """
@@ -2675,16 +2762,18 @@ class ReioTheory(classy):
                 # fermata con "pavimento non calcolato".  Si salvano gli
                 # argomenti esatti e si riprova UNA volta con un'istanza nuova:
                 # se torna buono il guaio era dell'istanza (stato corrotto), non
-                # della cosmologia, e lo si dice nel log; se resta cattivo la
-                # cosmologia stessa da' un fondo assurdo e ci si ferma.
+                # della cosmologia, e lo si dice nel log; se resta cattivo e'
+                # CLASS che su questa cosmologia non da' un fondo sensato: il
+                # punto si scarta e la catena prosegue (28 nov 2026: prima qui
+                # la run si fermava, cosa inaccettabile con HyRec per ACT).
                 file_punto = self._salva_argomenti_fondo(args, valori)
                 riprova = self._calcola_fondo(args)
                 if not self._fondo_valido(riprova):
-                    raise LoggedError(
-                        self.log, "ReioTheory: il fondo di ricombinazione di "
-                        "CLASS e' %r (atteso finito e > 0) anche ricalcolato "
-                        "con un'istanza nuova.  Argomenti di CLASS salvati in "
-                        "%s." % (riprova[0], file_punto))
+                    raise _PuntoScartato(
+                        "il fondo di ricombinazione di CLASS e' %r (atteso "
+                        "finito e > 0) anche ricalcolato con un'istanza nuova.  "
+                        "Argomenti di CLASS salvati in %s"
+                        % (riprova[0], file_punto))
                 self.log.warning(
                     "fondo di ricombinazione di CLASS anomalo (%r), ricalcolato "
                     "con un'istanza nuova: %.6g.  Argomenti salvati in %s.",

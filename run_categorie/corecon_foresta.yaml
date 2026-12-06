@@ -1,0 +1,6 @@
+# Categoria 'foresta Lya/Lyb: dark fraction e dark gaps' (Kageura et al. 2025, arXiv:2501.05834, Fig. 11).
+# Davies et al. 2026 (dark pixel) e Zhu et al. 2022 (dark gaps): categoria
+# 'Lya forests and/or Lya+b dark fraction/gaps' della Fig. 11.
+lower_limit_HII_fraction:
+- Davies et al. 2026 [negative]
+- Zhu et al. 2022

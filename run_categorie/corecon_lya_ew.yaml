@@ -1,0 +1,9 @@
+# Categoria 'distribuzione della EW Lya' (Kageura et al. 2025, arXiv:2501.05834, Fig. 11).
+HII_fraction:
+- Whitler et al. 2020 [no]
+- Jung et al. 2020
+- Kageura et al. 2025
+upper_limit_HII_fraction:
+- Mason et al. 2019 [CL=0.68]
+mixed_HII_fraction:
+- Bolan et al. 2022 [CL=0.68]

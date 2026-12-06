@@ -1,0 +1,6 @@
+# Categoria 'Lya damping wing dei GRB' (Kageura et al. 2025, arXiv:2501.05834, Fig. 11).
+HII_fraction:
+- Totani et al. 2014 [variable_dz]
+lower_limit_HII_fraction:
+- Totani et al. 2006 [CL=0.68]
+- Fausey et al. 2024 [free, McQuinn et al. 2008]

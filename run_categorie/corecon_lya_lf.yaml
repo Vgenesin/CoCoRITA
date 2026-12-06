@@ -1,0 +1,6 @@
+# Categoria 'funzione di luminosita' Lya' (Kageura et al. 2025, arXiv:2501.05834, Fig. 11).
+# Wold et al. 2022 non e' nella Fig. 11 di Kageura: e' una LF Lya, quindi va qui.
+lower_limit_HII_fraction:
+- Wold et al. 2022 [McQuinn et al. (2007)]
+mixed_HII_fraction:
+- Umeda et al. 2025 [LF, indipendente]

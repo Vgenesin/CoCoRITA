@@ -1,0 +1,106 @@
+# Run pca5: modello PCA a 5 modi (pca-5 di Ilic et al. 2025, arXiv:2504.13254,
+# Sect. 2.6; base costruita come Mortonson & Hu 2008), astrofisica (corecon) +
+# ELiCA + Planck lowl.TT.  Cosmologia fissa (Pagano et al. 2020), A_s libero,
+# ricombinazione HyRec (default di CLASS).  Stesso impianto di
+# run_categorie/tanh_categoria_tutti.yaml e dei binned C6-C9.
+#   sbatch run_pca/run_pca5.sh
+#
+# xe(z) = xe_fid + sum_{a=1..5} m_a S_a(z)
+#
+# La base e' eigenfunctions_PCA.npz (PCA_eigenfunction_reconstruction.py,
+# 7 dic 2026): z = 6-25, Delta z = 0.5, xe_fid = 0.08 (tau_fid = 0.0591),
+# cosmologia di Pagano con 3 neutrini massivi, come questo run.
+#
+# PRIOR SUGLI m_a: non sono a scelta libera.  Sono i limiti di MH08 Eq. (10),
+# la scatola piu' piccola che contiene tutte le storie fisiche
+# (0 <= xe <= 1 + f_He), calcolati dalla base:
+#   python -c "from Reiolike.pca_basis import load_basis; \
+#              print(load_basis('eigenfunctions_PCA.npz').priors_yaml(5))"
+# Ilic et al. scrivono "very large uniform priors" (Tab. 1) + i physicality
+# priors di MH08: siccome reio_pca_physicality: mh08 ricontrolla comunque
+# l'Eq. (10), qualunque scatola piu' larga darebbe lo stesso prior effettivo.
+# Se si rigenera la base, vanno rigenerati anche questi numeri.
+#
+# ATTENZIONE: questo prior induce un prior su tau tutt'altro che piatto
+# (mediana ~0.17, ripido proprio a tau ~ 0.055).  A catena finita:
+#   python prior_tau/flat_tau.py pca5     (ripesatura a tau piatto, Ilic Tab. 2)
+
+debug: False
+
+params:
+  # --- ampiezze dei 5 modi: prior uniformi MH08 Eq. (10) --------------------
+  reio_pca_m1:
+    prior: {min: -0.06974, max: 0.87345}
+    ref: {dist: norm, loc: 0.0, scale: 0.00553}
+    proposal: 0.00553
+    latex: m_1
+  reio_pca_m2:
+    prior: {min: -0.67492, max: 0.26619}
+    ref: {dist: norm, loc: 0.0, scale: 0.02377}
+    proposal: 0.02377
+    latex: m_2
+  reio_pca_m3:
+    prior: {min: -0.41831, max: 0.52423}
+    ref: {dist: norm, loc: 0.0, scale: 0.08878}
+    proposal: 0.08878
+    latex: m_3
+  reio_pca_m4:
+    prior: {min: -0.48624, max: 0.43246}
+    ref: {dist: norm, loc: 0.0, scale: 0.15312}
+    proposal: 0.15312
+    latex: m_4
+  reio_pca_m5:
+    prior: {min: -0.45625, max: 0.47568}
+    ref: {dist: norm, loc: 0.0, scale: 0.15532}
+    proposal: 0.15532
+    latex: m_5
+
+  # --- ampiezza: libera, la vincola lowl.TT ---------------------------------
+  A_s:
+    prior: {min: 1.5e-9, max: 3.5e-9}
+    ref: {dist: norm, loc: 2.120e-9, scale: 3.0e-11}
+    proposal: 2.0e-11
+    latex: A_s
+
+  # --- cosmologia fissa: Pagano et al. 2020 (arXiv:1908.09856), Tab. 3 ------
+  n_s: 0.9651
+  omega_b: 0.02237
+  omega_cdm: 0.1201
+  H0: 67.32
+  N_ur: 0.00441              # 3 neutrini massivi degeneri: N_eff = 3.044
+
+  tau_reio:                  # derivato
+    latex: \tau_\mathrm{reio}
+
+theory:
+  Reiolike.ReioTheory:
+    reio_model: pca
+    reio_pca_file: eigenfunctions_PCA.npz
+    reio_pca_n_modes: 5
+    # priori di fisicita' di MH08 Sect. 3 (Eq. 10, Eq. 13, tau parziale su
+    # z = 6-25), come Ilic et al.; nessun taglio punto per punto su xe
+    reio_pca_physicality: mh08
+    z_max: 30.0
+    z_points: 250
+    extra_args:
+      # 3 neutrini massivi degeneri da 0.02 eV (somma 0.06 eV)
+      N_ncdm: 1
+      deg_ncdm: 3
+      m_ncdm: 0.02
+      T_ncdm: 0.71611
+
+likelihood:
+  Reiolike.ReioLike:
+    corecon_config_file: corecon_config.yaml
+    print_sigma_table: False
+  elica: null
+  planck_2018_lowl.TT: null
+
+sampler:
+  mcmc:
+    Rminus1_stop: 0.01        # convergenza delle medie
+    Rminus1_cl_stop: 0.1      # convergenza degli intervalli
+    max_tries: 10000
+    learn_proposal: True
+
+output: chains/pca5/pca5
